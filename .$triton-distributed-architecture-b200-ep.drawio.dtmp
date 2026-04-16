@@ -1,0 +1,924 @@
+<mxfile host="Electron" modified="2026-04-16T04:11:23.653Z" agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) draw.io/21.5.0 Chrome/112.0.5615.204 Electron/24.5.1 Safari/537.36" etag="Jt8FWYGZIdBbFZRwNZwE" version="21.5.0" type="device" pages="14">
+  <diagram id="page01-learning-path" name="01 学习路径总览">
+    <mxGraphModel dx="1242" dy="806" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1600" pageHeight="1000" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="p1-title" value="Triton-distributed B200 / NCCL EP 学习路径&#xa;从普通 Triton kernel 到 device-side communication + tile-level overlap" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontStyle=1;fontSize=20;" parent="1" vertex="1">
+          <mxGeometry x="80" y="40" width="1440" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="p1-a" value="传统路径&#xa;PyTorch + NCCL collective + GEMM&#xa;host launch 粒度粗&#xa;collective 完成后再计算" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="80" y="170" width="300" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="p1-b" value="问题&#xa;通信、访存、计算分层优化&#xa;tile 数据已到但 kernel 不知道&#xa;无法细粒度隐藏信号和网络尾延迟" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="440" y="170" width="320" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="p1-c" value="Triton-distributed 路径&#xa;one-sided communication&#xa;symmetric memory + signal&#xa;tile-level wait/compute&#xa;Python 写通信计算融合 kernel" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="820" y="170" width="320" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="p1-d" value="B200 / EP 目标&#xa;HGX B200 x8 单机验证&#xa;多节点 IB/RDMA 扩展&#xa;接入 NCCL Device API / NCCL EP 风格 dispatch/combine" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="1200" y="170" width="320" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="p1-e" value="递进教程结构&#xa;1 概念模型&#xa;2 编译器栈&#xa;3 runtime 生命周期&#xa;4 overlapping kernel 模式&#xa;5 AG+GEMM / GEMM+RS&#xa;6 EP A2A / NCCL EP 接入&#xa;7 B200 验证与调优" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="320" y="390" width="960" height="230" as="geometry" />
+        </mxCell>
+        <mxCell id="p1-note" value="源码入口&#xa;README.md&#xa;python/triton_dist/jit.py&#xa;tutorials/01-distributed-notify-wait.py&#xa;tutorials/07-overlapping-allgather-gemm.py&#xa;tutorials/04-deepseek-infer-all2all.py" style="shape=note;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=13;" parent="1" vertex="1">
+          <mxGeometry x="1120" y="710" width="360" height="170" as="geometry" />
+        </mxCell>
+        <mxCell id="p1-edge1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;" parent="1" source="p1-a" target="p1-b" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p1-edge2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;" parent="1" source="p1-b" target="p1-c" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p1-edge3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;" parent="1" source="p1-c" target="p1-d" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="page02-programming-model" name="02 分布式编程模型">
+    <mxGraphModel dx="2070" dy="1332" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1600" pageHeight="1000" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="p2-title" value="分布式编程模型：MPMD + symmetric memory + signal + async-task" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontStyle=1;fontSize=20;" parent="1" vertex="1">
+          <mxGeometry x="80" y="40" width="1440" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="p2-a" value="MPMD&#xa;每个 rank 执行同一 Python kernel 但基于 rank/local_rank 走不同分支&#xa;适合把通信 task 和 compute task 空间划分" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="80" y="170" width="320" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="p2-b" value="Symmetric Memory&#xa;所有 rank 分配相同逻辑对象&#xa;symm_at(ptr, peer) 把本地地址映射到远端 rank 地址&#xa;是 one-sided put/get 的基础" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="460" y="170" width="320" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="p2-c" value="Signal Exchange&#xa;producer 写数据后 notify 或 signal_op&#xa;consumer wait 直到 flag 到达&#xa;用 acquire/release 语义保证可见性" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="840" y="170" width="320" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="p2-d" value="Async-task&#xa;通信、copy、reduction、GEMM 分配给不同 SM/stream/copy engine/NIC&#xa;目标是同一时间完成，避免 long tail" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="1220" y="170" width="300" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="p2-e" value="Primitive 语义层&#xa;rank / num_ranks：查询 PE 信息&#xa;symm_at：远端 symmetric pointer&#xa;notify：远端信号更新&#xa;wait：等待信号并返回 token&#xa;consume_token：制造数据依赖，防止计算越过通信" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="180" y="420" width="560" height="210" as="geometry" />
+        </mxCell>
+        <mxCell id="p2-f" value="为什么不用粗粒度 collective&#xa;collective 结束才返回，不能表达 tile 已经到达&#xa;signal 可以按 tile/rank/chunk 粒度释放数据&#xa;one-sided P2P 可以和计算顺序 swizzle 对齐" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="860" y="420" width="560" height="210" as="geometry" />
+        </mxCell>
+        <mxCell id="p2-note" value="源码入口&#xa;python/triton_dist/language/distributed_ops.py&#xa;include/TritonDistributed/Dialect/Distributed/IR/DistributedOps.td&#xa;lib/Conversion/TritonDistributedToLLVM/NVIDIA/DistributedOpToLLVM.cpp&#xa;docs/primitives.md" style="shape=note;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=13;" parent="1" vertex="1">
+          <mxGeometry x="1120" y="740" width="360" height="150" as="geometry" />
+        </mxCell>
+        <mxCell id="p2-edge1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;" parent="1" source="p2-a" target="p2-b" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p2-edge2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;" parent="1" source="p2-b" target="p2-c" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p2-edge3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;" parent="1" source="p2-c" target="p2-d" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="page03-compiler-stack" name="03 编译器栈">
+    <mxGraphModel dx="1242" dy="799" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1600" pageHeight="1000" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="p3-title" value="Triton-distributed 编译器栈：Python primitive 到 backend code" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontStyle=1;fontSize=20;" parent="1" vertex="1">
+          <mxGeometry x="80" y="40" width="1440" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="p3-a" value="@triton_dist.jit&#xa;包装 Triton JIT&#xa;注入 extern_libs&#xa;注册 post compile hook" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="80" y="180" width="220" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="p3-b" value="triton_dist.language&#xa;wait / notify / symm_at&#xa;SIMT vector / region&#xa;extern_call" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="340" y="180" width="220" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="p3-c" value="Python C++ binding&#xa;DistributedOpBuilder&#xa;create_distributed_*&#xa;create_simt_*" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="600" y="180" width="220" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="p3-d" value="MLIR dialects&#xa;distributed ops&#xa;simt ops&#xa;attrs: SignalOp / CommScope" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="860" y="180" width="220" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="p3-e" value="TTIR -&gt; TTGIR 扩展&#xa;layout conversion&#xa;distributed wait/token legalization&#xa;SIMT tensor -&gt; shared MemDesc" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="1120" y="180" width="260" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="p3-f" value="NVIDIA lowering&#xa;NVSHMEM calls&#xa;inline PTX wait&#xa;notify signal_op&#xa;PTX/cubin" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="280" y="440" width="260" height="140" as="geometry" />
+        </mxCell>
+        <mxCell id="p3-g" value="AMD lowering&#xa;ROCSHMEM / MORI wrapper&#xa;atomic load wait loop&#xa;AMDGPU code" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="670" y="440" width="260" height="140" as="geometry" />
+        </mxCell>
+        <mxCell id="p3-h" value="METAX / MACA lowering&#xa;MXSHMEM symbols&#xa;部分路径仍需验证&#xa;MACA code" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="1060" y="440" width="260" height="140" as="geometry" />
+        </mxCell>
+        <mxCell id="p3-note" value="源码入口&#xa;python/triton_dist/jit.py&#xa;python/src/ir.cc&#xa;include/TritonDistributed/Dialect/*&#xa;lib/Conversion/TritonDistributedToTritonGPU/*&#xa;lib/Conversion/TritonDistributedToLLVM/*" style="shape=note;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=13;" parent="1" vertex="1">
+          <mxGeometry x="1120" y="730" width="360" height="160" as="geometry" />
+        </mxCell>
+        <mxCell id="p3-edge1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeWidth=2;" parent="1" source="p3-a" target="p3-b" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p3-edge2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeWidth=2;" parent="1" source="p3-b" target="p3-c" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p3-edge3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeWidth=2;" parent="1" source="p3-c" target="p3-d" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p3-edge4" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeWidth=2;" parent="1" source="p3-d" target="p3-e" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p3-edge5" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeWidth=2;" parent="1" source="p3-e" target="p3-f" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p3-edge6" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeWidth=2;" parent="1" source="p3-e" target="p3-g" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p3-edge7" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeWidth=2;" parent="1" source="p3-e" target="p3-h" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="page04-primitive-backend" name="04 Primitive 后端映射">
+    <mxGraphModel dx="1242" dy="799" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1600" pageHeight="1000" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="p4-title" value="Primitive 到后端通信库映射：SHMEM 模型与 NCCL Device API 对照" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontStyle=1;fontSize=20;" parent="1" vertex="1">
+          <mxGeometry x="80" y="40" width="1440" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="p4-a" value="Triton-distributed primitive&#xa;rank / num_ranks&#xa;symm_at&#xa;wait / consume_token&#xa;notify&#xa;extern_call" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="80" y="190" width="280" height="170" as="geometry" />
+        </mxCell>
+        <mxCell id="p4-b" value="NVIDIA NVSHMEM lowering&#xa;rank -&gt; nvshmem_my_pe&#xa;num_ranks -&gt; nvshmem_n_pes&#xa;symm_at -&gt; nvshmem_ptr&#xa;wait -&gt; inline PTX polling&#xa;notify -&gt; remote store / signal_op" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="430" y="150" width="330" height="210" as="geometry" />
+        </mxCell>
+        <mxCell id="p4-c" value="AMD SHMEM lowering&#xa;ROCSHMEM / MORI wrapper&#xa;rank / n_pes / ptr wrapper&#xa;wait -&gt; atomic load loop + barrier&#xa;notify 覆盖度需按源码确认" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="430" y="430" width="330" height="180" as="geometry" />
+        </mxCell>
+        <mxCell id="p4-d" value="NCCL Device API 对照&#xa;LSA：P2P load/store window&#xa;Multimem：NVLink SHARP multicast/reduce&#xa;GIN：GPU-initiated networking&#xa;device communicator + symmetric window" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="860" y="190" width="360" height="190" as="geometry" />
+        </mxCell>
+        <mxCell id="p4-e" value="接入含义&#xa;共同点：都依赖 symmetric address/window 和 device-side 访问&#xa;差异：Triton-distributed 当前以 SHMEM bitcode/lowering 为主；NCCL Device API 需要 devComm/window/requirements 生命周期" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="860" y="450" width="360" height="170" as="geometry" />
+        </mxCell>
+        <mxCell id="p4-note" value="源码和资料&#xa;lib/Conversion/TritonDistributedToLLVM/NVIDIA/DistributedOpToLLVM.cpp&#xa;lib/Conversion/TritonDistributedToLLVM/AMD/DistributedOpToLLVM.cpp&#xa;NCCL Device-Initiated Communication docs&#xa;NCCL EP paper" style="shape=note;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=13;" parent="1" vertex="1">
+          <mxGeometry x="1120" y="740" width="360" height="150" as="geometry" />
+        </mxCell>
+        <mxCell id="p4-edge1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeWidth=2;" parent="1" source="p4-a" target="p4-b" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p4-edge2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeWidth=2;" parent="1" source="p4-a" target="p4-c" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p4-edge3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeWidth=2;" parent="1" source="p4-b" target="p4-d" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p4-edge4" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeWidth=2;" parent="1" source="p4-d" target="p4-e" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="page05-runtime" name="05 Runtime SHMEM 生命周期">
+    <mxGraphModel dx="1242" dy="799" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1600" pageHeight="1000" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="p5-title" value="Runtime / SHMEM / Module Init 生命周期" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontStyle=1;fontSize=20;" parent="1" vertex="1">
+          <mxGeometry x="80" y="40" width="1440" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="p5-a" value="进程环境&#xa;RANK / LOCAL_RANK&#xa;WORLD_SIZE / LOCAL_WORLD_SIZE&#xa;torchrun 或 launcher 注入" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="80" y="170" width="240" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="p5-b" value="initialize_distributed&#xa;set_device&#xa;torch process group&#xa;TP group / barrier&#xa;seed / local world" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="380" y="170" width="240" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="p5-c" value="Backend Init&#xa;CUDA -&gt; NVSHMEM UID broadcast&#xa;HIP -&gt; ROCSHMEM or MORI unique id&#xa;MACA -&gt; MXSHMEM" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="680" y="170" width="280" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="p5-d" value="Symmetric Buffers&#xa;nvshmem_create_tensor / free&#xa;barrier buffers&#xa;signal buffers&#xa;metadata buffers&#xa;worst-case EP buffers" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="1020" y="170" width="280" height="150" as="geometry" />
+        </mxCell>
+        <mxCell id="p5-e" value="JIT 编译期&#xa;get_shmem_extern_lib&#xa;inject NVSHMEM/ROCSHMEM/MORI/MXSHMEM bitcode&#xa;CUDA wrapper nvlink path" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="260" y="440" width="320" height="140" as="geometry" />
+        </mxCell>
+        <mxCell id="p5-f" value="Post Compile Init&#xa;CUDA cumodule_init&#xa;ROCSHMEM ctx patch&#xa;MORI module init&#xa;MACA mxmodule init" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="660" y="440" width="300" height="140" as="geometry" />
+        </mxCell>
+        <mxCell id="p5-g" value="B200 检查点&#xa;CUDA / driver / NVSHMEM / NCCL 版本&#xa;NVLink P2P / NVLS / Multimem&#xa;GDR: DMA-BUF 或 nvidia-peermem&#xa;IB/RoCE NIC rail 与 topology" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="1040" y="430" width="330" height="170" as="geometry" />
+        </mxCell>
+        <mxCell id="p5-note" value="源码入口&#xa;python/triton_dist/utils.py&#xa;python/triton_dist/jit.py&#xa;python/triton_dist/nv_utils.py&#xa;shmem/*_bind&#xa;docs/prepare_nvshmem.md" style="shape=note;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=13;" parent="1" vertex="1">
+          <mxGeometry x="1120" y="740" width="360" height="150" as="geometry" />
+        </mxCell>
+        <mxCell id="p5-edge1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeWidth=2;" parent="1" source="p5-a" target="p5-b" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p5-edge2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeWidth=2;" parent="1" source="p5-b" target="p5-c" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p5-edge3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeWidth=2;" parent="1" source="p5-c" target="p5-d" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p5-edge4" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeWidth=2;" parent="1" source="p5-e" target="p5-f" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="page06-overlap-patterns" name="06 Overlapping Kernel 模式">
+    <mxGraphModel dx="1656" dy="1065" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1600" pageHeight="1000" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="p6-title" value="Overlapping Kernel 设计模式：通信 task 与计算 task 空间/时间重叠" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontStyle=1;fontSize=20;" parent="1" vertex="1">
+          <mxGeometry x="80" y="40" width="1440" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="p6-a" value="Producer communication&#xa;remote put/get&#xa;copy engine 或 SM&#xa;set signal per tile/chunk" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="100" y="170" width="260" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="p6-b" value="Signal / barrier buffer&#xa;tile ready flag&#xa;rank/chunk counter&#xa;acquire/release visibility" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="430" y="170" width="260" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="p6-c" value="Consumer compute&#xa;wait signal&#xa;consume_token dependency&#xa;GEMM / GroupGEMM / reduction tile" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="760" y="170" width="280" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="p6-d" value="Swizzle / scheduling&#xa;先算已到达 tile&#xa;按 rank/node 交错&#xa;隐藏 IB/NVLink 信号开销&#xa;减少 tail" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="1110" y="160" width="280" height="150" as="geometry" />
+        </mxCell>
+        <mxCell id="p6-e" value="已覆盖 workload&#xa;AG+GEMM&#xa;GEMM+RS&#xa;AG+MoE / MoE+RS&#xa;FlashDecode+AG&#xa;AllToAll dispatch/combine" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="260" y="440" width="360" height="180" as="geometry" />
+        </mxCell>
+        <mxCell id="p6-f" value="Resource partition&#xa;compute SMs&#xa;communication SMs&#xa;copy engine&#xa;NIC / RDMA rail&#xa;目标：所有 async-task 同时完成" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="780" y="440" width="360" height="180" as="geometry" />
+        </mxCell>
+        <mxCell id="p6-note" value="源码入口&#xa;python/triton_dist/kernels/nvidia/allgather_gemm.py&#xa;python/triton_dist/kernels/nvidia/gemm_reduce_scatter.py&#xa;python/triton_dist/kernels/nvidia/gemm_allreduce.py&#xa;python/triton_dist/layers/nvidia/ep_a2a_layer.py" style="shape=note;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=13;" parent="1" vertex="1">
+          <mxGeometry x="1120" y="740" width="380" height="150" as="geometry" />
+        </mxCell>
+        <mxCell id="p6-edge1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeWidth=2;" parent="1" source="p6-a" target="p6-b" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p6-edge2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeWidth=2;" parent="1" source="p6-b" target="p6-c" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p6-edge3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeWidth=2;" parent="1" source="p6-c" target="p6-d" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="page07-ag-gemm" name="07 AllGather GEMM 教程">
+    <mxGraphModel dx="1911" dy="1229" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1600" pageHeight="1000" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="p7-title" value="AllGather GEMM：从 collective 后计算到 tile 级等待计算" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontStyle=1;fontSize=20;" parent="1" vertex="1">
+          <mxGeometry x="80" y="40" width="1440" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="p7-a" value="Baseline&#xa;NCCL allgather 完成&#xa;再启动 GEMM&#xa;无法使用已提前到达的 rank shard" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="80" y="150" width="260" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="p7-b" value="Step 1 local copy&#xa;本 rank shard 写入 symmetric output&#xa;set local ready signal&#xa;barrier 保证可见" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="400" y="150" width="260" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="p7-c" value="Step 2 remote transfer&#xa;intra-node pull/push&#xa;inter-node LL protocol&#xa;signal per chunk/rank" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="720" y="150" width="260" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="p7-d" value="Step 3 GEMM consumer&#xa;wait signal&#xa;consume_token&#xa;按 rank/tile swizzle 计算&#xa;隐藏通信尾延迟" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="1040" y="140" width="280" height="150" as="geometry" />
+        </mxCell>
+        <mxCell id="p7-e" value="B200 单机重点&#xa;NVLink5 / NVSwitch&#xa;copy engine collectives&#xa;multimem broadcast&#xa;NVLS capability&#xa;P2P LSA 检测" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="260" y="440" width="360" height="180" as="geometry" />
+        </mxCell>
+        <mxCell id="p7-f" value="多机重点&#xa;IB/RDMA rail&#xa;LL flag+payload 打包&#xa;signal 开销&#xa;跨节点 send/receive SM 数&#xa;tail latency" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="780" y="440" width="360" height="180" as="geometry" />
+        </mxCell>
+        <mxCell id="p7-note" value="源码入口&#xa;python/triton_dist/kernels/nvidia/allgather_gemm.py&#xa;tutorials/02-intra-node-allgather.py&#xa;tutorials/03-inter-node-allgather.py&#xa;tutorials/07-overlapping-allgather-gemm.py" style="shape=note;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=13;" parent="1" vertex="1">
+          <mxGeometry x="1120" y="740" width="380" height="150" as="geometry" />
+        </mxCell>
+        <mxCell id="p7-edge1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeWidth=2;" parent="1" source="p7-a" target="p7-b" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p7-edge2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeWidth=2;" parent="1" source="p7-b" target="p7-c" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p7-edge3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeWidth=2;" parent="1" source="p7-c" target="p7-d" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="page08-gemm-rs" name="08 GEMM ReduceScatter 教程">
+    <mxGraphModel dx="1242" dy="799" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1600" pageHeight="1000" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="p8-title" value="GEMM ReduceScatter：scatter + reduction + P2P 的资源划分" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontStyle=1;fontSize=20;" parent="1" vertex="1">
+          <mxGeometry x="80" y="40" width="1440" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="p8-a" value="GEMM producer&#xa;按 tile 产生 partial output&#xa;写 symmetric output buffer&#xa;发 signal/counter" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="80" y="170" width="240" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="p8-b" value="Intra-node scatter&#xa;尽量映射到 copy engine&#xa;NVLink bandwidth&#xa;减少 SM 干扰" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="380" y="170" width="240" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="p8-c" value="Cross-node P2P&#xa;少量 SM 负责 RDMA/NVSHMEM put&#xa;配合 signal 避免 host round trip" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="680" y="170" width="260" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="p8-d" value="Local / final reduction&#xa;等待对应 chunks&#xa;执行 reduce&#xa;产出本 rank shard&#xa;重置 barrier/counter" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="1000" y="160" width="260" height="150" as="geometry" />
+        </mxCell>
+        <mxCell id="p8-e" value="为什么比 AG 更难&#xa;数据不仅要到达，还要规约&#xa;scatter 与 reduction 共享带宽/SM&#xa;如果资源划分不平衡，会出现 long tail" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="260" y="440" width="360" height="170" as="geometry" />
+        </mxCell>
+        <mxCell id="p8-f" value="调优旋钮&#xa;NUM_GEMM_SMS&#xa;NUM_COMM_SMS&#xa;reduction SM 数&#xa;tile shape / swizzle&#xa;signal granularity&#xa;stream dependency" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="780" y="440" width="360" height="190" as="geometry" />
+        </mxCell>
+        <mxCell id="p8-note" value="源码入口&#xa;python/triton_dist/kernels/nvidia/gemm_reduce_scatter.py&#xa;tutorials/05-intra-node-reduce-scatter.py&#xa;tutorials/06-inter-node-reduce-scatter.py&#xa;tutorials/08-overlapping-gemm-reduce-scatter.py" style="shape=note;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=13;" parent="1" vertex="1">
+          <mxGeometry x="1120" y="740" width="380" height="150" as="geometry" />
+        </mxCell>
+        <mxCell id="p8-edge1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeWidth=2;" parent="1" source="p8-a" target="p8-b" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p8-edge2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeWidth=2;" parent="1" source="p8-b" target="p8-c" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p8-edge3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeWidth=2;" parent="1" source="p8-c" target="p8-d" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="page09-ep-moe" name="09 EP MoE Dispatch Combine">
+    <mxGraphModel dx="1242" dy="799" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1600" pageHeight="1000" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="p9-title" value="EP / MoE Dispatch-Combine：token routing、A2A 与 GroupGEMM" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontStyle=1;fontSize=20;" parent="1" vertex="1">
+          <mxGeometry x="80" y="40" width="1440" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="p9-a" value="Router / TopK&#xa;每个 token 选择 topk experts&#xa;生成 expert_ids / weights&#xa;产生动态 routing metadata" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="80" y="170" width="240" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="p9-b" value="Dispatch&#xa;token permutation&#xa;split / offset 计算&#xa;发送到 expert owner rank&#xa;可在线 FP8 quant" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="380" y="160" width="250" height="150" as="geometry" />
+        </mxCell>
+        <mxCell id="p9-c" value="Expert compute&#xa;GroupGEMM&#xa;activation / swiglu&#xa;per expert batching&#xa;负载均衡影响吞吐" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="700" y="160" width="250" height="150" as="geometry" />
+        </mxCell>
+        <mxCell id="p9-d" value="Combine&#xa;结果按原 token 顺序聚合&#xa;topk weighted reduce&#xa;BF16/FP8 scale 处理&#xa;返回 dense hidden" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="1020" y="160" width="260" height="150" as="geometry" />
+        </mxCell>
+        <mxCell id="p9-e" value="实现对比&#xa;Triton-distributed：NVSHMEM one-sided A2A&#xa;DeepEP / Hybrid-EP：专用通信库&#xa;NCCL EP：统一 dispatch/combine API，LL 与 HT 模式" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="220" y="440" width="430" height="170" as="geometry" />
+        </mxCell>
+        <mxCell id="p9-f" value="接口边界&#xa;routing map / expert ids&#xa;token counts / splits&#xa;send/recv offsets&#xa;registered or symmetric buffer&#xa;FP8/BF16 scale&#xa;CUDA graph 兼容&#xa;worst-case preallocation" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="760" y="420" width="410" height="230" as="geometry" />
+        </mxCell>
+        <mxCell id="p9-note" value="源码入口&#xa;python/triton_dist/layers/nvidia/ep_a2a_layer.py&#xa;python/triton_dist/layers/nvidia/ep_a2a_fused_layer.py&#xa;python/triton_dist/layers/nvidia/ep_moe.py&#xa;python/triton_dist/function/nvidia/ep_moe_fused.py&#xa;tutorials/04-deepseek-infer-all2all.py" style="shape=note;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=13;" parent="1" vertex="1">
+          <mxGeometry x="1120" y="720" width="390" height="170" as="geometry" />
+        </mxCell>
+        <mxCell id="p9-edge1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeWidth=2;" parent="1" source="p9-a" target="p9-b" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p9-edge2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeWidth=2;" parent="1" source="p9-b" target="p9-c" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p9-edge3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeWidth=2;" parent="1" source="p9-c" target="p9-d" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="page10-b200-topology" name="10 B200 单机与多机拓扑">
+    <mxGraphModel dx="1242" dy="799" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1600" pageHeight="1000" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="p10-title" value="B200 单机与多机拓扑：从 HGX B200 x8 到多节点 / GB200 NVL domain" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontStyle=1;fontSize=20;" parent="1" vertex="1">
+          <mxGeometry x="80" y="40" width="1440" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="p10-a" value="单机基线&#xa;HGX B200 x8&#xa;NVLink5 / NVSwitch&#xa;per-GPU 1.8 TB/s 级 NVLink 背景&#xa;P2P / NVLS / Multimem" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="120" y="170" width="330" height="170" as="geometry" />
+        </mxCell>
+        <mxCell id="p10-b" value="多机扩展&#xa;多节点 B200/HGX&#xa;GB200/NVL domain 参考&#xa;IB/RoCE scale-out&#xa;NIC rail / GDR / topology" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="620" y="170" width="330" height="170" as="geometry" />
+        </mxCell>
+        <mxCell id="p10-c" value="分层通信&#xa;intra-node：NVLink / CE / Multimem / LSA&#xa;inter-node：RDMA / GIN / proxy / IBGDA&#xa;跨层：hierarchical aggregation" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="1120" y="170" width="330" height="170" as="geometry" />
+        </mxCell>
+        <mxCell id="p10-d" value="接入决策树&#xa;小 batch decode -&gt; LL / direct mesh / double buffer&#xa;大 batch prefill/training -&gt; HT / hierarchical aggregation&#xa;pure data movement -&gt; CE/NCCL collective&#xa;compute-comm fusion -&gt; Triton-distributed custom kernel" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="300" y="470" width="1000" height="170" as="geometry" />
+        </mxCell>
+        <mxCell id="p10-note" value="资料&#xa;NVIDIA NVLink specifications&#xa;GB200 NVL72 overview&#xa;NCCL Device API docs&#xa;Hybrid-EP blog&#xa;Wide-EP on NVL72 blog" style="shape=note;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=13;" parent="1" vertex="1">
+          <mxGeometry x="1120" y="740" width="360" height="150" as="geometry" />
+        </mxCell>
+        <mxCell id="p10-edge1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeWidth=2;" parent="1" source="p10-a" target="p10-c" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p10-edge2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeWidth=2;" parent="1" source="p10-b" target="p10-c" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p10-edge3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeWidth=2;" parent="1" source="p10-c" target="p10-d" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="page11-nccl-ep-roadmap" name="11 NCCL EP 接入路线">
+    <mxGraphModel dx="1242" dy="799" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1600" pageHeight="1000" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="p11-title" value="NCCL EP 类接入路线：从外部 op 到 compiler-native backend" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontStyle=1;fontSize=20;" parent="1" vertex="1">
+          <mxGeometry x="80" y="40" width="1440" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="p11-a" value="路线 A：外部库封装 推荐 v1&#xa;NCCL EP / Hybrid-EP 作为 PyTorch/C++ op&#xa;Triton-distributed 继续做 GEMM / GroupGEMM / fusion&#xa;改动小，风险低" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="100" y="170" width="380" height="170" as="geometry" />
+        </mxCell>
+        <mxCell id="p11-b" value="路线 B：runtime bridge&#xa;runtime 管 NCCL communicator/window/devComm&#xa;kernel 侧 extern_call 或新 primitive 调 NCCL Device API&#xa;需要生命周期与 CUDA graph 设计" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="610" y="170" width="380" height="170" as="geometry" />
+        </mxCell>
+        <mxCell id="p11-c" value="路线 C：compiler-native backend&#xa;新增 lowering 到 NCCL Device API&#xa;处理 ABI / device symbol / link / module init&#xa;长期收益高，工程风险最大" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="1120" y="170" width="360" height="170" as="geometry" />
+        </mxCell>
+        <mxCell id="p11-d" value="对齐点&#xa;Triton symmetric tensor &lt;-&gt; NCCL symmetric window&#xa;rank/world &lt;-&gt; ncclDevComm team/rank&#xa;signal/wait &lt;-&gt; NCCL one-sided or barrier sessions&#xa;A2A metadata &lt;-&gt; dispatch/combine API" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="300" y="460" width="1000" height="170" as="geometry" />
+        </mxCell>
+        <mxCell id="p11-note" value="资料与源码&#xa;NCCL EP paper&#xa;NCCL Device API docs&#xa;python/triton_dist/function/nvidia/common.py&#xa;python/triton_dist/function/nvidia/ep_moe_fused.py&#xa;csrc/lib/*" style="shape=note;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=13;" parent="1" vertex="1">
+          <mxGeometry x="1120" y="740" width="360" height="150" as="geometry" />
+        </mxCell>
+        <mxCell id="p11-edge1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeWidth=2;" parent="1" source="p11-a" target="p11-b" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p11-edge2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeWidth=2;" parent="1" source="p11-b" target="p11-c" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p11-edge3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeWidth=2;" parent="1" source="p11-b" target="p11-d" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="page12-mega-aot-lk" name="12 MegaKernel AOT little_kernel">
+    <mxGraphModel dx="1242" dy="799" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1600" pageHeight="1000" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="p12-title" value="MegaKernel / AOT / little_kernel：与 EP 接入相关的旁路系统" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontStyle=1;fontSize=20;" parent="1" vertex="1">
+          <mxGeometry x="80" y="40" width="1440" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="p12-a" value="Mega Triton Kernel&#xa;Graph -&gt; Task -&gt; Scheduler&#xa;work queue + scoreboard&#xa;generated MEGA_TRITON_KERNEL&#xa;适合 decode pipeline 级融合" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="120" y="170" width="360" height="170" as="geometry" />
+        </mxCell>
+        <mxCell id="p12-b" value="AOT path&#xa;Triton JIT kernel -&gt; cubin&#xa;generate C/header/pybind&#xa;CUDA module runtime&#xa;适合部署稳定 kernel" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="620" y="170" width="360" height="170" as="geometry" />
+        </mxCell>
+        <mxCell id="p12-c" value="little_kernel&#xa;Python DSL -&gt; CUDA C++ / inline PTX&#xa;runtime nvcc compile&#xa;适合极细 PTX 控制实验&#xa;不走主 MLIR lowering" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="1120" y="170" width="360" height="170" as="geometry" />
+        </mxCell>
+        <mxCell id="p12-d" value="与 EP 的关系&#xa;MegaKernel：把 attention / MoE / communication task 纳入统一 scheduler&#xa;AOT：把稳定 B200 kernel 固化为部署产物&#xa;little_kernel：验证 NCCL/SHMEM 之外的 PTX 级通信实验" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="300" y="470" width="1000" height="160" as="geometry" />
+        </mxCell>
+        <mxCell id="p12-note" value="源码入口&#xa;python/triton_dist/mega_triton_kernel/core/*&#xa;python/triton_dist/tools/compile_aot.py&#xa;python/triton_dist/tools/runtime/triton_aot_runtime.cc&#xa;python/little_kernel/README.md" style="shape=note;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=13;" parent="1" vertex="1">
+          <mxGeometry x="1120" y="740" width="380" height="150" as="geometry" />
+        </mxCell>
+        <mxCell id="p12-edge1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeWidth=2;" parent="1" source="p12-a" target="p12-d" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p12-edge2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeWidth=2;" parent="1" source="p12-b" target="p12-d" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p12-edge3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeWidth=2;" parent="1" source="p12-c" target="p12-d" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="page13-validation" name="13 验证与调优">
+    <mxGraphModel dx="1242" dy="799" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1600" pageHeight="1000" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="p13-title" value="验证与调优：从正确性到 B200 多机性能闭环" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontStyle=1;fontSize=20;" parent="1" vertex="1">
+          <mxGeometry x="80" y="40" width="1440" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="p13-a" value="Correctness 阶梯&#xa;single-rank fallback&#xa;2 GPU P2P&#xa;8 GPU B200 intra-node&#xa;2 node / multi-node&#xa;random routing MoE&#xa;hot expert skew" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="120" y="170" width="330" height="190" as="geometry" />
+        </mxCell>
+        <mxCell id="p13-b" value="Performance 指标&#xa;latency p50/p99&#xa;achieved NVLink bandwidth&#xa;NIC bus bandwidth&#xa;algorithm bandwidth&#xa;SM occupancy / CE usage&#xa;signal wait time&#xa;CUDA graph replay latency" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="620" y="150" width="330" height="230" as="geometry" />
+        </mxCell>
+        <mxCell id="p13-c" value="Tooling&#xa;Nsight Systems timeline&#xa;Nsight Compute kernel metrics&#xa;NCCL profiler / inspector&#xa;nvidia-smi topo / nvlink counters&#xa;Triton-distributed autotune cache" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="1120" y="170" width="330" height="190" as="geometry" />
+        </mxCell>
+        <mxCell id="p13-d" value="调优闭环&#xa;1 固定 shape 和 routing 分布&#xa;2 清零 signal/barrier buffer&#xa;3 profile target function 整体而非单 kernel&#xa;4 全 rank 汇总 best config&#xa;5 回归 correctness 和 p99 latency" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="300" y="490" width="1000" height="170" as="geometry" />
+        </mxCell>
+        <mxCell id="p13-note" value="源码入口&#xa;python/triton_dist/tune.py&#xa;python/triton_dist/autotuner.py&#xa;python/triton_dist/test/*&#xa;unittest/*&#xa;docs/testing.md" style="shape=note;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=13;" parent="1" vertex="1">
+          <mxGeometry x="1120" y="740" width="360" height="150" as="geometry" />
+        </mxCell>
+        <mxCell id="p13-edge1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeWidth=2;" parent="1" source="p13-a" target="p13-d" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p13-edge2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeWidth=2;" parent="1" source="p13-b" target="p13-d" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p13-edge3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeWidth=2;" parent="1" source="p13-c" target="p13-d" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="page14-hw-topology" name="14 HGX B200 x8 硬件拓扑详图">
+    <mxGraphModel dx="1461" dy="948" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="2800" pageHeight="2400" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="hw-title" value="HGX B200 x8 节点硬件拓扑详图&#xa;Host: bms-bdc-my06c2b6-g1-v6-app-10-77-188-34 | Driver 580.105.08 | CUDA 13.0 | 256 vCPU | ~4 TiB DDR5 | 8x B200 180GB" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontStyle=1;fontSize=16;verticalAlign=middle;" parent="1" vertex="1">
+          <mxGeometry x="10" y="20" width="2550" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-chassis" value="" style="rounded=0;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#333333;strokeWidth=3;dashed=1;" parent="1" vertex="1">
+          <mxGeometry x="10" y="100" width="2550" height="2250" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-numa0-frame" value="NUMA 0 — CPU Socket 0&#xa;Cores 0-63, 128-191 (128 threads)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontStyle=1;fontSize=14;verticalAlign=top;opacity=30;" parent="1" vertex="1">
+          <mxGeometry x="60" y="120" width="1180" height="860" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-numa1-frame" value="NUMA 1 — CPU Socket 1&#xa;Cores 64-127, 192-255 (128 threads)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontStyle=1;fontSize=14;verticalAlign=top;opacity=30;" parent="1" vertex="1">
+          <mxGeometry x="1360" y="120" width="1180" height="860" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-cpu0" value="Intel Xeon 6767P (Socket 0)&#xa;64 Cores / 128 Threads&#xa;Base 2.4 GHz / Turbo 3.6 GHz&#xa;L3 Cache 336 MB | DDR5 ~2 TiB" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;fontStyle=1;" parent="1" vertex="1">
+          <mxGeometry x="80" y="170" width="1140" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-cpu1" value="Intel Xeon 6767P (Socket 1)&#xa;64 Cores / 128 Threads&#xa;Base 2.4 GHz / Turbo 3.6 GHz&#xa;L3 Cache 336 MB | DDR5 ~2 TiB" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;fontStyle=1;" parent="1" vertex="1">
+          <mxGeometry x="1380" y="170" width="1140" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-upi" value="UPI&#xa;Inter-Socket" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=11;fontStyle=1;" parent="1" vertex="1">
+          <mxGeometry x="1240" y="350" width="120" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-gpu0" value="GPU0 — NVIDIA B200&#xa;Bus: 17:00.0&#xa;180 GB HBM3e&#xa;TDP 1000W" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#666666;strokeColor=#333333;fontColor=#FFFFFF;fontSize=11;fontStyle=1;" parent="1" vertex="1">
+          <mxGeometry x="80" y="270" width="260" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-gpu1" value="GPU1 — NVIDIA B200&#xa;Bus: 3D:00.0&#xa;180 GB HBM3e&#xa;TDP 1000W" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#666666;strokeColor=#333333;fontColor=#FFFFFF;fontSize=11;fontStyle=1;" parent="1" vertex="1">
+          <mxGeometry x="370" y="270" width="260" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-gpu2" value="GPU2 — NVIDIA B200&#xa;Bus: 60:00.0&#xa;180 GB HBM3e&#xa;TDP 1000W" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#666666;strokeColor=#333333;fontColor=#FFFFFF;fontSize=11;fontStyle=1;" parent="1" vertex="1">
+          <mxGeometry x="660" y="270" width="260" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-gpu3" value="GPU3 — NVIDIA B200&#xa;Bus: 70:00.0&#xa;180 GB HBM3e&#xa;TDP 1000W" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#666666;strokeColor=#333333;fontColor=#FFFFFF;fontSize=11;fontStyle=1;" parent="1" vertex="1">
+          <mxGeometry x="950" y="270" width="260" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-gpu4" value="GPU4 — NVIDIA B200&#xa;Bus: 98:00.0&#xa;180 GB HBM3e&#xa;TDP 1000W" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#666666;strokeColor=#333333;fontColor=#FFFFFF;fontSize=11;fontStyle=1;" parent="1" vertex="1">
+          <mxGeometry x="1380" y="270" width="260" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-gpu5" value="GPU5 — NVIDIA B200&#xa;Bus: BB:00.0&#xa;180 GB HBM3e&#xa;TDP 1000W" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#666666;strokeColor=#333333;fontColor=#FFFFFF;fontSize=11;fontStyle=1;" parent="1" vertex="1">
+          <mxGeometry x="1670" y="270" width="260" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-gpu6" value="GPU6 — NVIDIA B200&#xa;Bus: DD:00.0&#xa;180 GB HBM3e&#xa;TDP 1000W" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#666666;strokeColor=#333333;fontColor=#FFFFFF;fontSize=11;fontStyle=1;" parent="1" vertex="1">
+          <mxGeometry x="1960" y="270" width="260" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-gpu7" value="GPU7 — NVIDIA B200&#xa;Bus: ED:00.0&#xa;180 GB HBM3e&#xa;TDP 1000W" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#666666;strokeColor=#333333;fontColor=#FFFFFF;fontSize=11;fontStyle=1;" parent="1" vertex="1">
+          <mxGeometry x="2250" y="270" width="260" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-pcie0" value="PCIe Gen5 x16&#xa;32GT/s ~64GB/s" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=9;" parent="1" vertex="1">
+          <mxGeometry x="120" y="410" width="180" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-pcie1" value="PCIe Gen5 x16&#xa;32GT/s ~64GB/s" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=9;" parent="1" vertex="1">
+          <mxGeometry x="410" y="410" width="180" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-pcie2" value="PCIe Gen5 x16&#xa;32GT/s ~64GB/s" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=9;" parent="1" vertex="1">
+          <mxGeometry x="700" y="410" width="180" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-pcie3" value="PCIe Gen5 x16&#xa;32GT/s ~64GB/s" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=9;" parent="1" vertex="1">
+          <mxGeometry x="990" y="410" width="180" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-pcie4" value="PCIe Gen5 x16&#xa;32GT/s ~64GB/s" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=9;" parent="1" vertex="1">
+          <mxGeometry x="1420" y="410" width="180" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-pcie5" value="PCIe Gen5 x16&#xa;32GT/s ~64GB/s" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=9;" parent="1" vertex="1">
+          <mxGeometry x="1710" y="410" width="180" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-pcie6" value="PCIe Gen5 x16&#xa;32GT/s ~64GB/s" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=9;" parent="1" vertex="1">
+          <mxGeometry x="2000" y="410" width="180" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-pcie7" value="PCIe Gen5 x16&#xa;32GT/s ~64GB/s" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=9;" parent="1" vertex="1">
+          <mxGeometry x="2290" y="410" width="180" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-pix0" value="PIX" style="text;html=1;fontSize=10;fontStyle=1;fillColor=none;strokeColor=none;fontColor=#FF0000;" parent="1" vertex="1">
+          <mxGeometry x="190" y="445" width="30" height="15" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-pix1" value="PIX" style="text;html=1;fontSize=10;fontStyle=1;fillColor=none;strokeColor=none;fontColor=#FF0000;" parent="1" vertex="1">
+          <mxGeometry x="480" y="445" width="30" height="15" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-pix2" value="PIX" style="text;html=1;fontSize=10;fontStyle=1;fillColor=none;strokeColor=none;fontColor=#FF0000;" parent="1" vertex="1">
+          <mxGeometry x="770" y="445" width="30" height="15" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-pix3" value="PIX" style="text;html=1;fontSize=10;fontStyle=1;fillColor=none;strokeColor=none;fontColor=#FF0000;" parent="1" vertex="1">
+          <mxGeometry x="1060" y="445" width="30" height="15" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-pix4" value="PIX" style="text;html=1;fontSize=10;fontStyle=1;fillColor=none;strokeColor=none;fontColor=#FF0000;" parent="1" vertex="1">
+          <mxGeometry x="1490" y="445" width="30" height="15" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-pix5" value="PIX" style="text;html=1;fontSize=10;fontStyle=1;fillColor=none;strokeColor=none;fontColor=#FF0000;" parent="1" vertex="1">
+          <mxGeometry x="1780" y="445" width="30" height="15" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-pix6" value="PIX" style="text;html=1;fontSize=10;fontStyle=1;fillColor=none;strokeColor=none;fontColor=#FF0000;" parent="1" vertex="1">
+          <mxGeometry x="2070" y="445" width="30" height="15" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-pix7" value="PIX" style="text;html=1;fontSize=10;fontStyle=1;fillColor=none;strokeColor=none;fontColor=#FF0000;" parent="1" vertex="1">
+          <mxGeometry x="2360" y="445" width="30" height="15" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-nic0" value="NIC0 / mlx5_0&#xa;ConnectX-7 400GbE&#xa;ens123np0&#xa;PCI 18:00.0&#xa;IP 10.52.107.34/24&#xa;MTU 9000" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=10;" parent="1" vertex="1">
+          <mxGeometry x="80" y="470" width="260" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-nic1" value="NIC1 / mlx5_5&#xa;ConnectX-7 400GbE&#xa;ens122np0&#xa;PCI 3E:00.0&#xa;IP 10.52.106.34/24&#xa;MTU 9000" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=10;" parent="1" vertex="1">
+          <mxGeometry x="370" y="470" width="260" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-nic2" value="NIC2 / mlx5_8&#xa;ConnectX-7 400GbE&#xa;ens121np0&#xa;PCI 5F:00.0&#xa;IP 10.52.105.34/24&#xa;MTU 9000" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=10;" parent="1" vertex="1">
+          <mxGeometry x="660" y="470" width="260" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-nic3" value="NIC3 / mlx5_9&#xa;ConnectX-7 400GbE&#xa;ens120np0&#xa;PCI 71:00.0&#xa;IP 10.52.104.34/24&#xa;MTU 9000" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=10;" parent="1" vertex="1">
+          <mxGeometry x="950" y="470" width="260" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-nic4" value="NIC4 / mlx5_10&#xa;ConnectX-7 400GbE&#xa;ens116np0&#xa;PCI 97:00.0&#xa;IP 10.52.100.34/24&#xa;MTU 9000" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=10;" parent="1" vertex="1">
+          <mxGeometry x="1380" y="470" width="260" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-nic5" value="NIC5 / mlx5_11&#xa;ConnectX-7 400GbE&#xa;ens117np0&#xa;PCI BA:00.0&#xa;IP 10.52.101.34/24&#xa;MTU 9000" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=10;" parent="1" vertex="1">
+          <mxGeometry x="1670" y="470" width="260" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-nic6" value="NIC6 / mlx5_12&#xa;ConnectX-7 400GbE&#xa;ens118np0&#xa;PCI DC:00.0&#xa;IP 10.52.102.34/24&#xa;MTU 9000" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=10;" parent="1" vertex="1">
+          <mxGeometry x="1960" y="470" width="260" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-nic7" value="NIC7 / mlx5_13&#xa;ConnectX-7 400GbE&#xa;ens119np0&#xa;PCI EE:00.0&#xa;IP 10.52.103.34/24&#xa;MTU 9000" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=10;" parent="1" vertex="1">
+          <mxGeometry x="2250" y="470" width="260" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-rear-label" value="▼ 后向网卡 (Rear Panel) — 8x ConnectX-7 400GbE RDMA 数据平面, Rail-Optimized, 每 GPU 专属 NIC (PIX 直连), GPUDirect RDMA 最优路径" style="text;html=1;fontSize=12;fontStyle=3;fillColor=none;strokeColor=none;fontColor=#CC0000;align=center;" parent="1" vertex="1">
+          <mxGeometry x="60" y="590" width="2480" height="20" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-gpu0-pcie0" style="edgeStyle=none;rounded=0;html=1;strokeWidth=2;strokeColor=#666666;" parent="1" source="hw-gpu0" target="hw-pcie0" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-pcie0-nic0" style="edgeStyle=none;rounded=0;html=1;strokeWidth=2;strokeColor=#666666;" parent="1" source="hw-pcie0" target="hw-nic0" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-gpu1-pcie1" style="edgeStyle=none;rounded=0;html=1;strokeWidth=2;strokeColor=#666666;" parent="1" source="hw-gpu1" target="hw-pcie1" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-pcie1-nic1" style="edgeStyle=none;rounded=0;html=1;strokeWidth=2;strokeColor=#666666;" parent="1" source="hw-pcie1" target="hw-nic1" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-gpu2-pcie2" style="edgeStyle=none;rounded=0;html=1;strokeWidth=2;strokeColor=#666666;" parent="1" source="hw-gpu2" target="hw-pcie2" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-pcie2-nic2" style="edgeStyle=none;rounded=0;html=1;strokeWidth=2;strokeColor=#666666;" parent="1" source="hw-pcie2" target="hw-nic2" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-gpu3-pcie3" style="edgeStyle=none;rounded=0;html=1;strokeWidth=2;strokeColor=#666666;" parent="1" source="hw-gpu3" target="hw-pcie3" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-pcie3-nic3" style="edgeStyle=none;rounded=0;html=1;strokeWidth=2;strokeColor=#666666;" parent="1" source="hw-pcie3" target="hw-nic3" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-gpu4-pcie4" style="edgeStyle=none;rounded=0;html=1;strokeWidth=2;strokeColor=#666666;" parent="1" source="hw-gpu4" target="hw-pcie4" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-pcie4-nic4" style="edgeStyle=none;rounded=0;html=1;strokeWidth=2;strokeColor=#666666;" parent="1" source="hw-pcie4" target="hw-nic4" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-gpu5-pcie5" style="edgeStyle=none;rounded=0;html=1;strokeWidth=2;strokeColor=#666666;" parent="1" source="hw-gpu5" target="hw-pcie5" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-pcie5-nic5" style="edgeStyle=none;rounded=0;html=1;strokeWidth=2;strokeColor=#666666;" parent="1" source="hw-pcie5" target="hw-nic5" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-gpu6-pcie6" style="edgeStyle=none;rounded=0;html=1;strokeWidth=2;strokeColor=#666666;" parent="1" source="hw-gpu6" target="hw-pcie6" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-pcie6-nic6" style="edgeStyle=none;rounded=0;html=1;strokeWidth=2;strokeColor=#666666;" parent="1" source="hw-pcie6" target="hw-nic6" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-gpu7-pcie7" style="edgeStyle=none;rounded=0;html=1;strokeWidth=2;strokeColor=#666666;" parent="1" source="hw-gpu7" target="hw-pcie7" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-pcie7-nic7" style="edgeStyle=none;rounded=0;html=1;strokeWidth=2;strokeColor=#666666;" parent="1" source="hw-pcie7" target="hw-nic7" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-nvswitch" value="NVSwitch Domain — NVLink 5 NV18 Full Mesh&#xa;每对 GPU 间 18 条 NVLink 5 链路 | ~900 GB/s 单向/GPU 对 | 全 8 GPU 全互联 | NVSwitch 集成在 HGX Baseboard (PCIe 不可见)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontStyle=1;fontSize=13;" parent="1" vertex="1">
+          <mxGeometry x="60" y="630" width="2480" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-nvl-g0" style="edgeStyle=none;rounded=0;html=1;strokeWidth=3;strokeColor=#9673a6;dashed=1;" parent="1" source="hw-gpu0" target="hw-nvswitch" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-nvl-g1" style="edgeStyle=none;rounded=0;html=1;strokeWidth=3;strokeColor=#9673a6;dashed=1;" parent="1" source="hw-gpu1" target="hw-nvswitch" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-nvl-g2" style="edgeStyle=none;rounded=0;html=1;strokeWidth=3;strokeColor=#9673a6;dashed=1;" parent="1" source="hw-gpu2" target="hw-nvswitch" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-nvl-g3" style="edgeStyle=none;rounded=0;html=1;strokeWidth=3;strokeColor=#9673a6;dashed=1;" parent="1" source="hw-gpu3" target="hw-nvswitch" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-nvl-g4" style="edgeStyle=none;rounded=0;html=1;strokeWidth=3;strokeColor=#9673a6;dashed=1;" parent="1" source="hw-gpu4" target="hw-nvswitch" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-nvl-g5" style="edgeStyle=none;rounded=0;html=1;strokeWidth=3;strokeColor=#9673a6;dashed=1;" parent="1" source="hw-gpu5" target="hw-nvswitch" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-nvl-g6" style="edgeStyle=none;rounded=0;html=1;strokeWidth=3;strokeColor=#9673a6;dashed=1;" parent="1" source="hw-gpu6" target="hw-nvswitch" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-nvl-g7" style="edgeStyle=none;rounded=0;html=1;strokeWidth=3;strokeColor=#9673a6;dashed=1;" parent="1" source="hw-gpu7" target="hw-nvswitch" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-ib-label" value="▼ 后向网卡 (Rear Panel) — InfiniBand 多节点互联" style="text;html=1;fontSize=12;fontStyle=3;fillColor=none;strokeColor=none;fontColor=#b85450;align=left;" parent="1" vertex="1">
+          <mxGeometry x="60" y="700" width="600" height="20" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-ib-frame" value="InfiniBand NIC — ConnectX-7 MT4129, 4端口, NUMA 0 (NODE to GPU0-3, SYS to GPU4-7)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontStyle=1;fontSize=12;verticalAlign=top;" parent="1" vertex="1">
+          <mxGeometry x="60" y="720" width="1180" height="140" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-ib0" value="ibs20f0 / mlx5_1&#xa;PCI 2D:00.0&#xa;IB HDR 100Gb&#xa;Active" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=10;" parent="1" vertex="1">
+          <mxGeometry x="80" y="760" width="200" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-ib1" value="ibs20f1 / mlx5_2&#xa;PCI 2D:00.1&#xa;IB HDR 100Gb" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=10;" parent="1" vertex="1">
+          <mxGeometry x="300" y="760" width="200" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-ib2" value="ibs20f2 / mlx5_3&#xa;PCI 2D:00.2&#xa;IB HDR 100Gb" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=10;" parent="1" vertex="1">
+          <mxGeometry x="520" y="760" width="200" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-ib3" value="ibs20f3 / mlx5_4&#xa;PCI 2D:00.3&#xa;IB HDR 100Gb" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=10;" parent="1" vertex="1">
+          <mxGeometry x="740" y="760" width="200" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-ib-bond" value="mlx5_bond_0 (NIC8)&#xa;4端口 IB Bond&#xa;聚合 ~400 Gb&#xa;FW 28.45.1020" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=10;fontStyle=1;" parent="1" vertex="1">
+          <mxGeometry x="960" y="760" width="260" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-front-label" value="▼ 前向网卡 (Front Panel) — 管理/控制平面" style="text;html=1;fontSize=12;fontStyle=3;fillColor=none;strokeColor=none;fontColor=#d6b656;align=left;" parent="1" vertex="1">
+          <mxGeometry x="1360" y="700" width="500" height="20" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-mgmt-frame" value="前向管理网卡 — ConnectX-6 Dx MT2892, 双端口, NUMA 0, PCI 4C:00.x" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontStyle=1;fontSize=12;verticalAlign=top;" parent="1" vertex="1">
+          <mxGeometry x="1360" y="720" width="810" height="140" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-eth2" value="eth2 / mlx5_6&#xa;PCI 4C:00.0&#xa;100GbE&#xa;bond0 slave&#xa;HW c4:70:bd:7e:92:fc" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=10;" parent="1" vertex="1">
+          <mxGeometry x="1380" y="760" width="220" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-eth3" value="eth3 / mlx5_7&#xa;PCI 4C:00.1&#xa;100GbE&#xa;bond0 slave&#xa;HW c4:70:bd:7e:92:fd" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=10;" parent="1" vertex="1">
+          <mxGeometry x="1620" y="760" width="220" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-bond0" value="bond0&#xa;LACP 802.3ad, hash layer3+4&#xa;2 x 100GbE = 200 Gbps&#xa;IP 10.77.188.34/23&#xa;MAC 7e:cc:b5:07:d8:fc&#xa;MTU 9000&#xa;Partner: 7c:33:f9:c5:02:d1 (ToR)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=10;fontStyle=1;" parent="1" vertex="1">
+          <mxGeometry x="1860" y="745" width="290" height="100" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-eth2-bond" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeWidth=2;strokeColor=#d6b656;" parent="1" source="hw-eth2" target="hw-bond0" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-eth3-bond" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeWidth=2;strokeColor=#d6b656;" parent="1" source="hw-eth3" target="hw-bond0" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-docker-frame" value="虚拟/容器网络" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontStyle=1;fontSize=12;verticalAlign=top;" parent="1" vertex="1">
+          <mxGeometry x="2190" y="720" width="370" height="140" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-docker0" value="docker0: 172.17.0.1/16&#xa;br-bcf5: 172.19.0.1/16&#xa;br-c91a: 172.18.0.1/16&#xa;6x veth pairs&#xa;lo: 127.0.0.1&#xa;MTU 1500" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=10;" parent="1" vertex="1">
+          <mxGeometry x="2210" y="755" width="330" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-net-label" value="--- 外部网络连接 ---" style="text;html=1;fontSize=13;fontStyle=3;fillColor=none;strokeColor=none;align=center;" parent="1" vertex="1">
+          <mxGeometry x="60" y="880" width="2480" height="20" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-ext-rdma" value="[后向] 外部 RDMA Fabric&#xa;8x 400GbE Rail-Optimized&#xa;(连接到 Leaf/Spine 数据交换机)&#xa;跨节点 GPUDirect RDMA 数据平面" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=12;fontStyle=1;" parent="1" vertex="1">
+          <mxGeometry x="60" y="910" width="1180" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-ext-ib" value="[后向] 外部 IB Fabric&#xa;4x HDR 100Gb InfiniBand&#xa;(SM/Subnet Manager)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=12;fontStyle=1;" parent="1" vertex="1">
+          <mxGeometry x="1280" y="910" width="500" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-ext-mgmt" value="[前向] 管理网络 / ToR&#xa;bond0 -&gt; 10.77.188.0/23&#xa;SSH / 监控 / API / 控制平面" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=12;fontStyle=1;" parent="1" vertex="1">
+          <mxGeometry x="1820" y="910" width="370" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-ext-docker" value="Docker&#xa;NAT/Bridge&#xa;容器间通信" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=12;" parent="1" vertex="1">
+          <mxGeometry x="2230" y="910" width="310" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-note-sw" value="软件栈&#xa;&#xa;Driver: NVIDIA 580.105.08&#xa;CUDA: 13.0&#xa;Python: 3.12&#xa;PyTorch: + Gloo/NCCL&#xa;NVSHMEM: nvidia-nvshmem-cu12 &gt;= 3.3.9&#xa;nvshmem4py: nvshmem4py-cu12 &gt;= 0.1.2&#xa;Triton-distributed: backends nvidia,amd,proton,distributed&#xa;Bonding driver: v5.15.0" style="shape=note;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=11;align=left;spacingLeft=10;" parent="1" vertex="1">
+          <mxGeometry x="60" y="1010" width="500" height="210" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-note-perf" value="性能关键点 &amp; 注意事项&#xa;&#xa;1. NVLink 5 NV18: ~900 GB/s 单向/GPU对, 全 mesh&#xa;2. PCIe Gen5 x16: ~64 GB/s 双向 (GPU&lt;-&gt;NIC)&#xa;3. GPU-NIC PIX 直连: GPUDirect RDMA 最优路径&#xa;4. 跨 NUMA (SYS): GPU0-3 访问 NIC4-7 需跨 UPI, 延迟高&#xa;5. NVSHMEM bootstrap: IFNAME=bond0 (非 eth0!)&#xa;6. NCCL: NCCL_SOCKET_IFNAME=bond0&#xa;7. torchrun: rdzv_endpoint=10.77.188.34:23456&#xa;8. 所有物理NIC MTU=9000 (Jumbo Frames)" style="shape=note;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;align=left;spacingLeft=10;" parent="1" vertex="1">
+          <mxGeometry x="580" y="1010" width="520" height="210" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-note-map" value="NIC# 完整对照表 (nvidia-smi topo)&#xa;&#xa;NIC0 = mlx5_0  = ens123np0 = 18:00.0 (GPU0 PIX) 400GbE&#xa;NIC1 = mlx5_5  = ens122np0 = 3E:00.0 (GPU1 PIX) 400GbE&#xa;NIC2 = mlx5_8  = ens121np0 = 5F:00.0 (GPU2 PIX) 400GbE&#xa;NIC3 = mlx5_9  = ens120np0 = 71:00.0 (GPU3 PIX) 400GbE&#xa;NIC4 = mlx5_10 = ens116np0 = 97:00.0 (GPU4 PIX) 400GbE&#xa;NIC5 = mlx5_11 = ens117np0 = BA:00.0 (GPU5 PIX) 400GbE&#xa;NIC6 = mlx5_12 = ens118np0 = DC:00.0 (GPU6 PIX) 400GbE&#xa;NIC7 = mlx5_13 = ens119np0 = EE:00.0 (GPU7 PIX) 400GbE&#xa;NIC8 = mlx5_bond_0 = IB bond  = 2D:00.x (NUMA0) 4x100Gb" style="shape=note;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=10;fontFamily=Courier New;align=left;spacingLeft=10;" parent="1" vertex="1">
+          <mxGeometry x="1120" y="1010" width="520" height="210" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-note-warn" value="网卡编号陷阱&#xa;&#xa;ens 编号和 NIC# 不是顺序对应!&#xa;NIC0 (GPU0) 实际是 ens123np0 (不是 ens116np0)&#xa;mlx5 设备编号按 PCI 枚举顺序, 不按 GPU 顺序&#xa;&#xa;NVSHMEM_BOOTSTRAP_UID_SOCK_IFNAME&#xa;默认 eth0 在此机器上不存在&#xa;必须改为 bond0 (IP: 10.77.188.34)&#xa;并设置 NVSHMEM_BOOTSTRAP_UID_SOCK_FAMILY=AF_INET" style="shape=note;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=11;align=left;spacingLeft=10;fontStyle=1;" parent="1" vertex="1">
+          <mxGeometry x="1660" y="1010" width="490" height="210" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-legend-title" value="图例" style="text;html=1;fontSize=13;fontStyle=1;fillColor=none;strokeColor=none;" parent="1" vertex="1">
+          <mxGeometry x="2170" y="1010" width="60" height="20" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-leg1" value="" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#666666;strokeColor=#333333;" parent="1" vertex="1">
+          <mxGeometry x="2170" y="1040" width="30" height="15" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-leg1t" value="GPU (B200)" style="text;html=1;fontSize=10;fillColor=none;strokeColor=none;" parent="1" vertex="1">
+          <mxGeometry x="2210" y="1037" width="100" height="20" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-leg2" value="" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;" parent="1" vertex="1">
+          <mxGeometry x="2170" y="1065" width="30" height="15" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-leg2t" value="后向 RDMA NIC (CX-7 400GbE)" style="text;html=1;fontSize=10;fillColor=none;strokeColor=none;" parent="1" vertex="1">
+          <mxGeometry x="2210" y="1062" width="200" height="20" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-leg3" value="" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" parent="1" vertex="1">
+          <mxGeometry x="2170" y="1090" width="30" height="15" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-leg3t" value="NVSwitch / NVLink" style="text;html=1;fontSize=10;fillColor=none;strokeColor=none;" parent="1" vertex="1">
+          <mxGeometry x="2210" y="1087" width="150" height="20" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-leg4" value="" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;" parent="1" vertex="1">
+          <mxGeometry x="2170" y="1115" width="30" height="15" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-leg4t" value="后向 InfiniBand NIC" style="text;html=1;fontSize=10;fillColor=none;strokeColor=none;" parent="1" vertex="1">
+          <mxGeometry x="2210" y="1112" width="150" height="20" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-leg5" value="" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" parent="1" vertex="1">
+          <mxGeometry x="2170" y="1140" width="30" height="15" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-leg5t" value="前向管理网卡 / bond0" style="text;html=1;fontSize=10;fillColor=none;strokeColor=none;" parent="1" vertex="1">
+          <mxGeometry x="2210" y="1137" width="150" height="20" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-leg6" value="" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" parent="1" vertex="1">
+          <mxGeometry x="2170" y="1165" width="30" height="15" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-leg6t" value="NUMA 0 域" style="text;html=1;fontSize=10;fillColor=none;strokeColor=none;" parent="1" vertex="1">
+          <mxGeometry x="2210" y="1162" width="100" height="20" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-leg7" value="" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" parent="1" vertex="1">
+          <mxGeometry x="2170" y="1190" width="30" height="15" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-leg7t" value="NUMA 1 域" style="text;html=1;fontSize=10;fillColor=none;strokeColor=none;" parent="1" vertex="1">
+          <mxGeometry x="2210" y="1187" width="100" height="20" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-decision-title" value="NIC 选路决策链 — 谁决定使用前向还是后向网卡？" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#1a1a2e;strokeColor=#16213e;fontStyle=1;fontSize=16;fontColor=#FFFFFF;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="40" y="1260" width="2520" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-decision-subtitle" value="前向/后向不是用户手动选择——而是由 硬件设计 → 驱动/OS → 通信库 → 框架/环境变量 四层逐级决定。用户通过环境变量和配置间接影响最终选路。" style="text;html=1;fontSize=12;fontStyle=2;fillColor=none;strokeColor=none;fontColor=#666666;align=center;" vertex="1" parent="1">
+          <mxGeometry x="40" y="1315" width="2520" height="25" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-dec-L1" value="第 1 层: 硬件 / OEM 设计 (出厂固定)" style="text;html=1;fontSize=13;fontStyle=5;fillColor=none;strokeColor=none;fontColor=#333333;align=left;" vertex="1" parent="1">
+          <mxGeometry x="60" y="1350" width="400" height="25" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-dec-L1-oem" value="OEM / NVIDIA 主板设计&#xa;&#xa;• PCIe 拓扑: GPU_i 与 NIC_i 接在同一 PCIe Switch 下 (PIX)&#xa;• Rail-Optimized: 每 GPU 配一个专属 400GbE NIC&#xa;• 管理 NIC 接在 CPU 直连 PCIe (非 GPU Switch)&#xa;• NVSwitch 集成在 HGX Baseboard&#xa;&#xa;→ 硬件物理连接决定了哪些 NIC 能做 GPUDirect RDMA (后向)&#xa;→ 接在 CPU PCIe 上的 NIC 天然只能走 CPU 协议栈 (前向)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e8eaf6;strokeColor=#5c6bc0;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1">
+          <mxGeometry x="60" y="1380" width="580" height="180" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-dec-L1-topo" value="PCIe 拓扑决定 NIC 角色 (本节点示例)&#xa;&#xa;┌─ PCIe Switch 0 ─┐     ┌─ CPU Root Complex ─┐&#xa;│  GPU0  ←PIX→ NIC0  │     │  CX-6 Dx (eth2/eth3)  │&#xa;│  (17:00) (18:00)  │     │  (4C:00.0 / 4C:00.1)  │&#xa;└─────────────────┘     └──────────────────────┘&#xa;        ↓                          ↓&#xa;  后向: GPUDirect RDMA         前向: TCP/IP 协议栈&#xa;  延迟 ~3μs, bypass CPU         延迟 ~ms, 经过 CPU&#xa;&#xa;如果把管理流量走 NIC0: 会挤占 GPU0 的 RDMA 带宽&#xa;如果把 GPU 数据走 eth2: 无法 GPUDirect, 延迟 10x" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e8eaf6;strokeColor=#5c6bc0;fontSize=10;fontFamily=Courier New;align=left;spacingLeft=10;" vertex="1" parent="1">
+          <mxGeometry x="660" y="1380" width="500" height="180" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-dec-L1-dgx" value="DGX B200 vs OEM 差异&#xa;&#xa;│ DGX B200 官方:&#xa;│  Compute: 4xOSFP → 8xCX-7 (IB/ETH)&#xa;│  Storage:  2xBlueField-3 DPU&#xa;│  BMC: 1x1GbE RJ45&#xa;│&#xa;│ 本节点 (OEM HGX):&#xa;│  Compute: 8xCX-7 (ETH 400G)&#xa;│  IB: 1xCX-7 四端口 (HDR 100G)&#xa;│  管理: 1xCX-6 Dx 双口 bond&#xa;│&#xa;│ OEM 可按需选配网卡型号和数量&#xa;│ 但 PCIe 拓扑原则不变: GPU 旁挂后向" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e8eaf6;strokeColor=#5c6bc0;fontSize=10;align=left;spacingLeft=10;" vertex="1" parent="1">
+          <mxGeometry x="1180" y="1380" width="360" height="180" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-dec-arrow-L1L2" value="" style="shape=mxgraph.arrows2.arrow;whiteSpace=wrap;html=1;fillColor=#5c6bc0;strokeColor=#5c6bc0;direction=south;" vertex="1" parent="1">
+          <mxGeometry x="310" y="1565" width="20" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-dec-L2" value="第 2 层: 操作系统 / 驱动 (自动识别)" style="text;html=1;fontSize=13;fontStyle=5;fillColor=none;strokeColor=none;fontColor=#333333;align=left;" vertex="1" parent="1">
+          <mxGeometry x="60" y="1600" width="400" height="25" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-dec-L2-driver" value="Linux 内核 + OFED 驱动&#xa;&#xa;• mlx5_core 枚举所有 Mellanox 设备&#xa;• udev 规则生成 ens*np* 接口名 (predictable naming)&#xa;• PCIe ACS/IOMMU 确定 GPUDirect 可达性&#xa;• nvidia-peermem 模块注册 GPU 页面到 NIC RDMA&#xa;&#xa;→ 驱动层 自动 识别哪些 NIC 支持 GPUDirect&#xa;→ 用户不需要手动指定 NIC 是前向还是后向" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e8f5e9;strokeColor=#43a047;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1">
+          <mxGeometry x="60" y="1630" width="580" height="160" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-dec-L2-topo" value="nvidia-smi topo -m 输出的 NIC 关系:&#xa;&#xa;PIX  = GPU 和 NIC 在同一 PCIe Switch → ✅ 后向首选&#xa;NODE = 同一 NUMA, 不同 PCIe Switch → ⚠️ 可用但非最优&#xa;SYS  = 跨 NUMA, 需走 UPI → ❌ 延迟高, 避免用于 RDMA&#xa;&#xa;本节点:&#xa;  GPU0↔NIC0 = PIX ✅  |  GPU0↔NIC4 = SYS ❌&#xa;  GPU4↔NIC4 = PIX ✅  |  GPU4↔NIC0 = SYS ❌&#xa;  所有 GPU↔bond0(CX-6) = NODE 或 SYS → 前向" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e8f5e9;strokeColor=#43a047;fontSize=10;fontFamily=Courier New;align=left;spacingLeft=10;" vertex="1" parent="1">
+          <mxGeometry x="660" y="1630" width="500" height="160" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-dec-L2-verify" value="验证命令&#xa;&#xa;# 查看 GPU-NIC PCIe 亲和性&#xa;nvidia-smi topo -m&#xa;&#xa;# 查看 NIC 是否注册 GPUDirect&#xa;cat /sys/kernel/mm/memory_peers/&#xa;    nv_mem/*/version&#xa;&#xa;# 查看 RDMA 设备&#xa;ibv_devices&#xa;rdma link show" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e8f5e9;strokeColor=#43a047;fontSize=10;fontFamily=Courier New;align=left;spacingLeft=10;" vertex="1" parent="1">
+          <mxGeometry x="1180" y="1630" width="360" height="160" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-dec-arrow-L2L3" value="" style="shape=mxgraph.arrows2.arrow;whiteSpace=wrap;html=1;fillColor=#43a047;strokeColor=#43a047;direction=south;" vertex="1" parent="1">
+          <mxGeometry x="310" y="1795" width="20" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-dec-L3" value="第 3 层: 通信库 (自动选路 + 环境变量微调)" style="text;html=1;fontSize=13;fontStyle=5;fillColor=none;strokeColor=none;fontColor=#333333;align=left;" vertex="1" parent="1">
+          <mxGeometry x="60" y="1830" width="500" height="25" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-dec-L3-nccl" value="NCCL — 后向网卡 (自动)&#xa;&#xa;NCCL 内置拓扑感知引擎:&#xa;  1. 解析 PCIe 拓扑 (hwloc/sysfs)&#xa;  2. 识别 GPU-NIC PIX 对&#xa;  3. 自动选 GPUDirect RDMA 最优路径&#xa;  4. 构建 Ring/Tree 通信拓扑&#xa;&#xa;用户可微调 (通常不需要):&#xa;  NCCL_NET_GDR_LEVEL=PIX  # 强制 PIX&#xa;  NCCL_IB_HCA=mlx5_0,...  # 指定 HCA&#xa;  NCCL_SOCKET_IFNAME=bond0 # bootstrap 用前向" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff3e0;strokeColor=#ff9800;fontSize=10;align=left;spacingLeft=10;" vertex="1" parent="1">
+          <mxGeometry x="60" y="1860" width="400" height="200" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-dec-L3-nvshmem" value="NVSHMEM — 后向网卡 (自动) + bootstrap 走前向&#xa;&#xa;NVSHMEM 数据通道 (自动):&#xa;  • 使用 ibv_* 接口直接操作 RDMA 设备&#xa;  • 自动选择 GPU 对应的 PIX NIC&#xa;  • 走 GPUDirect, 用户无需配置&#xa;&#xa;NVSHMEM bootstrap (需用户指定前向网卡!):&#xa;  NVSHMEM_BOOTSTRAP_UID_SOCK_IFNAME=bond0&#xa;  NVSHMEM_BOOTSTRAP_UID_SOCK_FAMILY=AF_INET&#xa;  ↑ 这是因为 bootstrap 走 TCP Socket (前向)&#xa;    而默认 eth0 在本机不存在&#xa;    数据通道 仍自动走后向 RDMA NIC" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff3e0;strokeColor=#ff9800;fontSize=10;align=left;spacingLeft=10;" vertex="1" parent="1">
+          <mxGeometry x="480" y="1860" width="440" height="200" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-dec-L3-gloo" value="Gloo / torchrun — 前向网卡 (用户指定)&#xa;&#xa;PyTorch Distributed bootstrap:&#xa;  • torchrun 的 rdzv_endpoint&#xa;  • Gloo 后端的 socket 通信&#xa;  • 这些都走 TCP/IP → 前向网卡&#xa;&#xa;用户必须配置:&#xa;  --rdzv_endpoint=10.77.188.34:23456&#xa;  (bond0 的 IP, 不是 RDMA NIC 的 IP)&#xa;&#xa;如果错指 RDMA NIC 的 IP:&#xa;  其他节点可能无法路由到达 ❌" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff3e0;strokeColor=#ff9800;fontSize=10;align=left;spacingLeft=10;" vertex="1" parent="1">
+          <mxGeometry x="940" y="1860" width="400" height="200" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-dec-L3-summary" value="第 3 层总结: 通信库的选路规则&#xa;&#xa;┌───────────────┬─────────┬──────────┐&#xa;│ 通信类型         │ 走哪个网卡  │ 谁决定     │&#xa;├───────────────┼─────────┼──────────┤&#xa;│ AllReduce 梯度  │ 后向 NIC  │ NCCL 自动  │&#xa;│ AllToAll(EP)   │ 后向 NIC  │ NCCL 自动  │&#xa;│ NVSHMEM put/get│ 后向 NIC  │ NVSHMEM自动│&#xa;│ dl.symm_at()   │ NVLink    │ 硬件自动   │&#xa;│ NVSHMEM boot  │ 前向bond0 │ 用户 ENV   │&#xa;│ torchrun rdzv │ 前向bond0 │ 用户 ENV   │&#xa;│ SSH/监控/API   │ 前向bond0 │ OS路由表   │&#xa;│ Checkpoint I/O│ 前向bond0 │ OS路由表   │&#xa;│ BMC/IPMI      │ OOB 1GbE  │ BMC 固件   │&#xa;└───────────────┴─────────┴──────────┘" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff3e0;strokeColor=#ff9800;fontSize=10;fontFamily=Courier New;align=left;spacingLeft=10;" vertex="1" parent="1">
+          <mxGeometry x="1360" y="1860" width="420" height="200" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-dec-arrow-L3L4" value="" style="shape=mxgraph.arrows2.arrow;whiteSpace=wrap;html=1;fillColor=#ff9800;strokeColor=#ff9800;direction=south;" vertex="1" parent="1">
+          <mxGeometry x="310" y="2065" width="20" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-dec-L4" value="第 4 层: 用户 / 应用 (环境变量 &amp; 代码)" style="text;html=1;fontSize=13;fontStyle=5;fillColor=none;strokeColor=none;fontColor=#333333;align=left;" vertex="1" parent="1">
+          <mxGeometry x="60" y="2100" width="500" height="25" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-dec-L4-env" value="用户需要设置的环境变量 (完整清单)&#xa;&#xa;# ✅ 必须设置 (本节点特有):&#xa;NVSHMEM_BOOTSTRAP_UID_SOCK_IFNAME=bond0&#xa;NVSHMEM_BOOTSTRAP_UID_SOCK_FAMILY=AF_INET&#xa;NCCL_SOCKET_IFNAME=bond0&#xa;MASTER_ADDR=10.77.188.34&#xa;&#xa;# ⚙️ 可选微调 (通常不需要):&#xa;NCCL_NET_GDR_LEVEL=PIX&#xa;NCCL_IB_HCA=mlx5_0,mlx5_5,mlx5_8,...&#xa;NCCL_IB_GID_INDEX=3&#xa;CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fce4ec;strokeColor=#e53935;fontSize=10;fontFamily=Courier New;align=left;spacingLeft=10;" vertex="1" parent="1">
+          <mxGeometry x="60" y="2130" width="500" height="200" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-dec-L4-code" value="Triton-distributed 代码中的选路体现&#xa;&#xa;# 后向 NIC: NVSHMEM 自动选 PIX NIC&#xa;dl.symm_at(ptr, peer_rank)  # NVLink&#xa;nvshmem_putmem(...)         # RDMA (后向 NIC)&#xa;&#xa;# 前向 NIC: bootstrap 阶段&#xa;torch.distributed.init_process_group(&#xa;    backend=&#39;nccl&#39;,  # 数据通道: 后向&#xa;    init_method=&#39;env://&#39;  # bootstrap: 前向&#xa;)&#xa;&#xa;# scripts/launch.sh 中:&#xa;# NVSHMEM_BOOTSTRAP_UID_SOCK_IFNAME=bond0&#xa;# → bootstrap 走 前向 bond0&#xa;# → 之后的 put/get 自动走 后向 RDMA NIC" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fce4ec;strokeColor=#e53935;fontSize=10;fontFamily=Courier New;align=left;spacingLeft=10;" vertex="1" parent="1">
+          <mxGeometry x="580" y="2130" width="500" height="200" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-dec-L4-decision" value="最终选路决策树&#xa;&#xa;                   ┌─── GPU 间数据? ───┐&#xa;                   │                  │&#xa;              同一节点内?           不同节点?&#xa;                   │                  │&#xa;             NVLink/NVSwitch      ┌── RDMA 可达? ──┐&#xa;              (自动, 900GB/s)     │                │&#xa;                              GPU-NIC PIX?    非 PIX?&#xa;                                  │              │&#xa;                            后向NIC直连      后向NIC跨NUMA&#xa;                           (GPUDirect      (经 UPI, 仍可用&#xa;                            3μs, 92%)       但性能降低)&#xa;&#xa;                   ┌─── 非 GPU 数据? ──┐&#xa;                   │                   │&#xa;              前向 bond0          OOB BMC" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fce4ec;strokeColor=#e53935;fontSize=10;fontFamily=Courier New;align=left;spacingLeft=10;" vertex="1" parent="1">
+          <mxGeometry x="1100" y="2130" width="460" height="200" as="geometry" />
+        </mxCell>
+        <mxCell id="hw-dec-insight" value="💡 核心结论: 用户并不 &quot;选择&quot; 使用前向还是后向网卡&#xa;&#xa;① 硬件设计 (PCIe 拓扑) 决定了哪些 NIC 能做 GPUDirect → 这些自然成为 后向网卡&#xa;② 通信库 (NCCL/NVSHMEM) 自动 根据 PCIe 亲和性选择后向 NIC, 无需用户干预&#xa;③ 用户唯一需要做的: 告诉 bootstrap/管理层用哪个 前向网卡 的 IP (因为 RDMA NIC 的 IP 通常在独立子网, 外部不可路由)&#xa;④ 所以用户设的 NCCL_SOCKET_IFNAME=bond0 和 NVSHMEM_BOOTSTRAP_UID_SOCK_IFNAME=bond0 都是指定前向 NIC&#xa;⑤ 后向 NIC 的选择完全自动: NCCL 和 NVSHMEM 会遍历 PCIe 拓扑, 找到每个 GPU 最近的 RDMA NIC" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#1a1a2e;strokeColor=#16213e;fontColor=#FFEB3B;fontSize=12;fontStyle=1;align=left;spacingLeft=15;spacingRight=15;" vertex="1" parent="1">
+          <mxGeometry x="1580" y="2130" width="980" height="200" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
